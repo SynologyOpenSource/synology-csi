@@ -271,6 +271,22 @@ If you want to use images you built locally for installation, edit all files und
 - To build a docker image, run `./scripts/deploy.sh build`.
  Afterwards, run `docker images` to check the newly created image.
 
+#### Container base image
+
+`make docker-build` builds on `ubi9/ubi-minimal`. The runtime tools the driver
+needs (`e2fsprogs`, `xfsprogs`, `nfs-utils`, `cifs-utils`) are not in the free
+UBI repositories, so this only works on a subscribed RHEL host or a Red Hat
+certification build service. Elsewhere it fails with
+`No package matches 'e2fsprogs'`.
+
+RHEL 9 rebuilds ship those packages in their free repositories, so building on
+one needs no entitlement. `make docker-build-rocky` uses Rocky Linux 9, or pick
+another base with:
+
+```
+docker build --build-arg BASE_IMAGE=<el9-compatible-image> .
+```
+
 ### Installation
 
 - To install all pods of the CSI driver, run `./scripts/deploy.sh install --all`
