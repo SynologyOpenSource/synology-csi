@@ -5,6 +5,9 @@ IMAGE_NAME=synology-csi
 IMAGE_VERSION=v1.4.0
 IMAGE_TAG=$(REGISTRY_NAME)/$(IMAGE_NAME):$(IMAGE_VERSION)
 
+ROCKY_BASE_IMAGE=rockylinux/rockylinux:9-minimal
+ROCKY_IMAGE_TAG=$(REGISTRY_NAME)/$(IMAGE_NAME):$(IMAGE_VERSION)-rocky9
+
 # For now, only build linux/amd64 platform
 ifeq ($(GOARCH),)
 GOARCH:=amd64
@@ -33,6 +36,10 @@ bin/synology-csi-driver: bin FORCE
 .PHONY: docker-build
 docker-build:
 	docker build -f Dockerfile -t $(IMAGE_TAG) .
+
+.PHONY: docker-build-rocky
+docker-build-rocky:
+	docker build -f Dockerfile --build-arg BASE_IMAGE=$(ROCKY_BASE_IMAGE) -t $(ROCKY_IMAGE_TAG) .
 
 .PHONY: docker-build-multiarch
 docker-build-multiarch:
