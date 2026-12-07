@@ -12,6 +12,10 @@ import (
 
 type ClientInfo struct {
 	Host            string `yaml:"host"`
+	// DataHosts are the addresses iSCSI and NVMe/TCP connect to. Host is where
+	// the WebAPI is reached, and on some models that is a management port the
+	// data should not travel over. Empty means the data goes to Host as well.
+	DataHosts       []string `yaml:"dataHosts"`
 	Port            int    `yaml:"port"`
 	Https           bool   `yaml:"https"`
 	Username        string `yaml:"username"`

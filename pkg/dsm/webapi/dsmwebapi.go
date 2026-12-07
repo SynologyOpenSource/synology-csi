@@ -26,6 +26,9 @@ type DSM struct {
 	Sid        string
 	Https      bool
 	Controller string
+	// DataHosts, when set, replace Ip as the addresses iSCSI and NVMe/TCP
+	// connect to. Ip stays the address the WebAPI is reached at.
+	DataHosts  []string
 	TLSCACert          string
 	TLSServerName      string
 	InsecureSkipVerify bool

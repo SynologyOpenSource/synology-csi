@@ -19,6 +19,7 @@ package driver
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"path"
 	"path/filepath"
@@ -191,6 +192,17 @@ func createTargetMountPath(mounter mount.Interface, mountPath string, isBlock bo
 	return notMount, nil
 }
 
+// resolveDataAddr turns a host from client-info into the address to connect
+// to. Haven't supported IPv6 yet.
+func resolveDataAddr(host string) string {
+	ips, err := utils.LookupIPv4(host)
+	if err != nil {
+		log.Error(err)
+		return host
+	}
+	return ips[0] //get the first ip
+}
+
 func (ns *nodeServer) getPortals(dsmIp string) []string {
 	portals := []string{}
 
@@ -200,13 +212,28 @@ func (ns *nodeServer) getPortals(dsmIp string) []string {
 		return portals
 	}
 
-	ips, err := utils.LookupIPv4(dsmIp)
-	if err != nil {
-		log.Error(err)
-		portals = append(portals, fmt.Sprintf("%s:%d", dsmIp, ISCSIPort))
-	} else {
-		portals = append(portals, fmt.Sprintf("%s:%d", ips[0], ISCSIPort)) //get the first ip
+	if len(dsm.DataHosts) > 0 {
+		// The data addresses were listed explicitly, so use exactly those and
+		// do not go looking for the other controller's address.
+		hosts := dsm.DataHosts
+		if len(hosts) > 1 && !ns.tools.IsMultipathEnabled() {
+			// Logging in through several portals without multipath gives one
+			// disk per portal for the same LUN, with nothing to tie them together.
+			log.Warnf("[%s] multipath is not in use, only the first of dataHosts %v will be used", dsmIp, hosts)
+			hosts = hosts[:1]
+		}
+		for _, host := range hosts {
+			// Two entries can turn out to be the same address, a name and the
+			// IP it resolves to, say.
+			portal := fmt.Sprintf("%s:%d", resolveDataAddr(host), ISCSIPort)
+			if !utils.SliceContains(portals, portal) {
+				portals = append(portals, portal)
+			}
+		}
+		return reachablePortals(portals)
 	}
+
+	portals = append(portals, fmt.Sprintf("%s:%d", resolveDataAddr(dsmIp), ISCSIPort))
 
 	if dsm.IsUC() && ns.tools.IsMultipathEnabled() {
 		dsm2, err := dsm.GetAnotherController()
@@ -217,6 +244,49 @@ func (ns *nodeServer) getPortals(dsmIp string) []string {
 		}
 	}
 	return portals
+}
+
+// portalReachable is a var so tests need no network.
+var portalReachable = func(portal string) bool {
+	host, port, err := net.SplitHostPort(portal)
+	if err != nil {
+		return true
+	}
+	p, _ := strconv.Atoi(port)
+	return webapi.CheckIpReachable(host, p)
+}
+
+// reachablePortals leaves out the portals that do not answer, as long as one
+// does. Several portals are there so that losing one is survivable; a login
+// that fails on the first dead one would turn that into no volume at all. The
+// other controller of a dual controller model is picked the same way. With
+// nothing reachable the list is returned as it is, and the login reports why.
+func reachablePortals(portals []string) []string {
+	if len(portals) < 2 {
+		return portals
+	}
+
+	reachable := []string{}
+	for _, portal := range portals {
+		if portalReachable(portal) {
+			reachable = append(reachable, portal)
+		} else {
+			log.Warnf("Portal [%s] is not reachable, leaving it out", portal)
+		}
+	}
+	if len(reachable) == 0 {
+		return portals
+	}
+	return reachable
+}
+
+// getNVMeTargetAddr returns the address to reach the DSM's NVMe/TCP service at.
+// Only one path is connected, so only the first of dataHosts is used.
+func (ns *nodeServer) getNVMeTargetAddr(dsmIp string) string {
+	if dsm, err := ns.dsmService.GetDsm(dsmIp); err == nil && len(dsm.DataHosts) > 0 {
+		return resolveDataAddr(dsm.DataHosts[0])
+	}
+	return resolveDataAddr(dsmIp)
 }
 
 func (ns *nodeServer) loginNVMeSubsystem(volumeId string) ([]string, error) {
@@ -235,16 +305,17 @@ func (ns *nodeServer) loginNVMeSubsystem(volumeId string) ([]string, error) {
 		return nil, status.Errorf(codes.InvalidArgument, "NVMe subsystem NQN is empty for volume %s", volumeId)
 	}
 
-	var targetIp string
-	ips, err := utils.LookupIPv4(k8sVolume.DsmIp)
-	if err != nil {
-		log.Error(err)
-		targetIp = k8sVolume.DsmIp
-	} else {
-		targetIp = ips[0]
-	}
+	targetIp := ns.getNVMeTargetAddr(k8sVolume.DsmIp)
 
-	if !hasNVMeSession(targetIp, NVMePort, "tcp", subsysNqn) {
+	if hasNVMeSession(targetIp, NVMePort, "tcp", subsysNqn) {
+		// Nothing to do.
+	} else if hasNVMeSession("", NVMePort, "tcp", subsysNqn) {
+		// Same reasoning as portalsForLogin: the subsystem was connected
+		// before dataHosts was changed, and it stays on that connection
+		// rather than gaining a second one to the same namespace.
+		log.Warnf("NVMe subsystem [%s] is already connected through another address, keeping that instead of %s until it is next attached",
+			subsysNqn, targetIp)
+	} else {
 		if err := ns.tools.nvmeConnect(targetIp, NVMePort, "tcp", subsysNqn, ""); err != nil {
 			return nil, status.Errorf(codes.Internal, "Failed to connect to NVMe subsystem %s at %s:%d: %v", subsysNqn, targetIp, NVMePort, err)
 		}
@@ -270,6 +341,54 @@ func (ns *nodeServer) logoutNVMeSubsystem(nqn string) {
 	}
 }
 
+// portalsForLogin decides which portals to log in through, given the ones the
+// configuration asks for and the sessions the target already has.
+//
+// A target that is logged in only through portals the configuration no longer
+// names -- dataHosts was changed while the volume was attached -- stays on
+// those. Logging in through the new portal as well would put a second disk for
+// the same LUN next to the one in use, and without multipath nothing ties the
+// two together: the unstage then cannot tell which device to flush. The volume
+// moves to the new portals the next time it is attached from scratch.
+//
+// A session that is not logged in does not count. iscsid keeps one in recovery
+// for as long as its portal stays away, and holding on to that would keep the
+// volume on an address that may be gone for good.
+func portalsForLogin(wanted []string, sessions []iscsiSession) []string {
+	existing := []string{}
+	for _, s := range sessions {
+		if !sessionIsLoggedIn(s) {
+			continue
+		}
+		if utils.SliceContains(wanted, s.Portal) {
+			// Already on a portal we want. Carry on as usual, which also
+			// restores any other wanted path that has gone missing.
+			return wanted
+		}
+		if !utils.SliceContains(existing, s.Portal) {
+			existing = append(existing, s.Portal)
+		}
+	}
+	if len(existing) == 0 {
+		return wanted
+	}
+
+	log.Warnf("Target [%s] is already logged in through %v, keeping that instead of %v until it is next attached",
+		sessions[0].Iqn, existing, wanted)
+	return existing
+}
+
+// sessionIsLoggedIn reads the session state the kernel reports. A state that
+// cannot be read counts as logged in: that is what the session list says, and
+// it is the answer that adds no second session.
+func sessionIsLoggedIn(s iscsiSession) bool {
+	state, err := os.ReadFile(filepath.Join(sysfsRoot, "class", "iscsi_session", fmt.Sprintf("session%d", s.Id), "state"))
+	if err != nil {
+		return true
+	}
+	return strings.TrimSpace(string(state)) == "LOGGED_IN"
+}
+
 // loginTarget logs the node in to the volume's target and returns the by-path
 // device links, along with the target IQN and LUN number they are supposed to
 // stand for -- the caller is expected to verify that before trusting them.
@@ -291,6 +410,7 @@ func (ns *nodeServer) loginTarget(volumeId string) (paths []string, iqn string, 
 	// Assume target and lun 1-1 mapping
 	iqn = k8sVolume.Target.Iqn
 	lun = k8sVolume.Target.MappedLuns[0].MappingIndex
+	portals = portalsForLogin(portals, ns.tools.listSessionsByIqn(iqn))
 	for _, portal := range portals {
 		if err := ns.Initiator.login(iqn, portal); err != nil {
 			return nil, "", 0, status.Errorf(codes.Internal,
@@ -347,7 +467,7 @@ func (ns *nodeServer) logoutTarget(k8sVolume *models.K8sVolumeRespSpec) {
 		}
 	}
 
-	ns.Initiator.logout(k8sVolume.Target.Iqn, k8sVolume.DsmIp)
+	ns.Initiator.logout(k8sVolume.Target.Iqn)
 }
 
 // XFS refuses to mount a filesystem whose UUID is already in use on the host.

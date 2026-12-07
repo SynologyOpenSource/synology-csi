@@ -41,6 +41,10 @@ The Synology CSI driver supports:
     - *port*: The port for connecting to DSM. The default HTTP port is 5000 and 5001 for HTTPS. Only change this if you use a different port.
     - *https*: Set "true" to use HTTPS for secure connections. Make sure the port is properly configured as well.
     - *username*, *password*: The credentials for connecting to DSM.
+    - *dataHosts*: (Optional) A list of IPv4 addresses or host names of the DSM that iSCSI and NVMe/TCP connect to, without a port. By default these connections go to `host`. Set this when the data should use a different network interface from the one DSM is managed through, for example on models where `host` has to be a management port. `host`, and the `dsm` parameter of the StorageClass, stay the management address. SMB and NFS are not affected.
+        - iSCSI logs in to every address if `multipathd` is running on the node, leaving out those that cannot be reached, and only to the first one otherwise. NVMe/TCP always uses the first one.
+        - On dual controller models the driver no longer looks up the other controller by itself once this is set. List the data addresses of both controllers to keep a path to each.
+        - A volume that is already attached to a node is not moved: it keeps the connection it has, and uses the new addresses the next time it is attached to that node.
     - *tlsCACert*: (Optional) PEM-encoded CA certificate used to verify the DSM HTTPS endpoint. Required when DSM uses a self-signed certificate. The system CA pool is always included, so certificates signed by a trusted CA (e.g. Let's Encrypt) do not need to be specified here.
     - *tlsServerName*: (Optional) Override the server name used for TLS verification. Required when `host` is an IP address and the DSM certificate only has DNS SANs (the default for DSM self-signed certificates). Set this to the hostname in the certificate's CN or SAN field (e.g. `synology`).
     - *insecureSkipVerify*: (Optional) Set "true" to disable TLS certificate verification entirely. **Not recommended** — use `tlsCACert` instead. A warning will be logged on every connection when this is enabled.
