@@ -1,5 +1,9 @@
 # Copyright 2021 Synology Inc.
 
+# Base image for the final stage, declared here because an ARG used by FROM must
+# be global. Override it to build without RHEL entitlement, see the README.
+ARG BASE_IMAGE=registry.access.redhat.com/ubi9/ubi-minimal:latest
+
 ############## Build stage ##############
 FROM golang:1.21.4-alpine as builder
 LABEL stage=synobuilder
@@ -21,7 +25,7 @@ RUN env GOARCH=$(echo "$TARGETPLATFORM" | cut -f2 -d/) \
         make
 
 ############## Final stage ##############
-FROM registry.access.redhat.com/ubi9/ubi-minimal:latest
+FROM ${BASE_IMAGE}
 
 ARG IMAGE_VERSION=dev
 ARG IMAGE_RELEASE=1
@@ -49,7 +53,8 @@ LABEL name="synology-csi" \
 # repos; they live in the full RHEL 9 repos. This build therefore requires RHEL
 # entitlement (build on a subscribed RHEL host, or via a Red Hat certification
 # build service). Without entitlement, microdnf resolves only the UBI subset and
-# this step fails on the missing packages.
+# this step fails on the missing packages. RHEL 9 rebuilds ship them in their
+# free repos, so the same command works under a BASE_IMAGE override.
 RUN microdnf install -y \
         e2fsprogs xfsprogs util-linux iproute bash \
         ca-certificates cifs-utils nfs-utils nvme-cli \

@@ -33,3 +33,28 @@ jobs:
 
       - name: Build binary
         run: make build
+
+  # The default UBI base needs RHEL entitlement, so CI builds the override.
+  container:
+    runs-on: ubuntu-24.04
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6.0.1
+
+      - name: Build container
+        run: make docker-build-rocky ROCKY_IMAGE_TAG=synology-csi:ci
+
+      - name: Check the driver and the tools it calls
+        run: |
+          set -eu
+          docker run --rm --user 0 --entrypoint sh synology-csi:ci -c '
+            set -eu
+            for bin in mkfs.ext4 e2fsck resize2fs blkid mount umount chroot \
+                       mkfs.xfs xfs_repair xfs_growfs nvme mount.cifs mount.nfs; do
+              command -v $bin >/dev/null || { echo "missing: $bin" >&2; exit 1; }
+            done'
+          docker run --rm synology-csi:ci --help >/dev/null
