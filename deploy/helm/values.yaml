@@ -20,6 +20,10 @@ clientInfoSecret:
       #   -----END CERTIFICATE-----
       # tlsServerName: ""            # (optional) Override TLS server name, e.g. when connecting by IP.
       # insecureSkipVerify: false    # (optional) Disable TLS verification. Not recommended; use tlsCACert instead.
+      # (optional) dataHosts: addresses for the iSCSI and NVMe/TCP connections, when they
+      # should not go to `host` (e.g. `host` is a management port).
+      # dataHosts:
+      #   - 192.168.10.1
   # Whether to create the secret if the chart gets installed or not; ignored on updates.
   create: false
   # Defaults to {{ include "synology-csi.fullname" $ }}-client-info if empty or not present:

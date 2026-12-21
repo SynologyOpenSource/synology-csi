@@ -16,6 +16,16 @@ clients:
 #https:                     # set this true to use https. you need to specify the port to DSM HTTPS port as well
 #username:                  # username
 #password:                  # password
+# dataHosts: (optional) addresses used for the iSCSI and NVMe/TCP connections.
+# By default they go to `host`. Set this when the data should travel over a
+# different interface, e.g. `host` is a management port that only serves DSM.
+# With several addresses, iSCSI logs in to all of them when multipathd is
+# running on the node and to the first one otherwise. NVMe/TCP uses the first.
+# Give an IPv4 address or host name without a port. On dual controller models,
+# list the data addresses of both controllers.
+#dataHosts:
+#  - 192.168.10.1
+#  - 192.168.11.1
 # tlsCACert: (optional) PEM-encoded CA certificate to verify the DSM HTTPS endpoint.
 # Use this when DSM uses a self-signed certificate. The system CA pool is always
 # included, so certificates signed by a trusted CA need not be specified here.

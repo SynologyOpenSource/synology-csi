@@ -21,13 +21,15 @@ type recordingExecutor struct {
 	fail string
 	// sessionOutput is what `iscsiadm -m session` reports.
 	sessionOutput string
+	// defaultOutput is what every other command prints.
+	defaultOutput string
 }
 
 func (e *recordingExecutor) Command(cmd string, args ...string) utilexec.Cmd {
 	line := strings.TrimSpace(cmd + " " + strings.Join(args, " "))
 	e.ran = append(e.ran, line)
 
-	out := ""
+	out := e.defaultOutput
 	if cmd == "iscsiadm" && len(args) >= 2 && args[0] == "-m" && args[1] == "session" {
 		out = e.sessionOutput
 	}
@@ -75,7 +77,7 @@ func newTestInitiator(e *recordingExecutor) *initiatorDriver {
 // keeps trying to log in to a target DSM has already deleted.
 func TestLogoutRemovesTheNodeRecord(t *testing.T) {
 	e := &recordingExecutor{sessionOutput: sessionLine(testIqn)}
-	if err := newTestInitiator(e).logout(testIqn, "1.2.3.4"); err != nil {
+	if err := newTestInitiator(e).logout(testIqn); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
@@ -97,7 +99,7 @@ func TestLogoutRemovesTheNodeRecord(t *testing.T) {
 // exactly when it matters.
 func TestNodeRecordIsRemovedEvenWithNoSession(t *testing.T) {
 	e := &recordingExecutor{sessionOutput: ""} // no sessions at all
-	if err := newTestInitiator(e).logout(testIqn, "1.2.3.4"); err != nil {
+	if err := newTestInitiator(e).logout(testIqn); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
@@ -112,7 +114,7 @@ func TestNodeRecordIsRemovedEvenWithNoSession(t *testing.T) {
 // Detaching succeeded; a leftover record is noise, not a failure to report.
 func TestLogoutSucceedsWhenTheRecordCannotBeRemoved(t *testing.T) {
 	e := &recordingExecutor{sessionOutput: sessionLine(testIqn), fail: "-o delete"}
-	if err := newTestInitiator(e).logout(testIqn, "1.2.3.4"); err != nil {
+	if err := newTestInitiator(e).logout(testIqn); err != nil {
 		t.Errorf("a record that could not be removed should not fail the unstage, got %v", err)
 	}
 }

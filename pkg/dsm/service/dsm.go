@@ -7,6 +7,7 @@ package service
 import (
 	"errors"
 	"fmt"
+	"net"
 
 	"github.com/SynologyOpenSource/synology-csi/pkg/dsm/common"
 	"github.com/SynologyOpenSource/synology-csi/pkg/dsm/webapi"
@@ -38,17 +39,25 @@ func (service *DsmService) AddDsm(client common.ClientInfo) error {
 		return nil
 	}
 
+	// Checked before logging in: with a malformed entry the data would have
+	// nowhere to go, or would quietly go to the management address again.
+	dataHosts, err := normalizeDataHosts(client.DataHosts)
+	if err != nil {
+		return fmt.Errorf("Invalid dataHosts of DSM: [%s]. err: %v", client.Host, err)
+	}
+
 	dsm := &webapi.DSM{
 		Ip:                 client.Host,
 		Port:               client.Port,
 		Username:           client.Username,
 		Password:           client.Password,
 		Https:              client.Https,
+		DataHosts:          dataHosts,
 		TLSCACert:          client.TLSCACert,
 		TLSServerName:      client.TLSServerName,
 		InsecureSkipVerify: client.InsecureSkipVerify,
 	}
-	err := dsm.Login()
+	err = dsm.Login()
 	if err != nil {
 		return fmt.Errorf("Failed to login to DSM: [%s]. err: %v", dsm.Ip, err)
 	}
@@ -58,7 +67,34 @@ func (service *DsmService) AddDsm(client common.ClientInfo) error {
 
 	service.dsms[dsm.Ip] = dsm
 	log.Infof("Add DSM [%s] hostname: %s.", dsm.Ip, dsm.Hostname)
+	if len(dsm.DataHosts) > 0 {
+		log.Infof("DSM [%s] iSCSI and NVMe/TCP connections will use %v.", dsm.Ip, dsm.DataHosts)
+	}
 	return nil
+}
+
+// normalizeDataHosts drops blank and repeated entries, so that a stray empty
+// item in the yaml list is not turned into a portal with no address. An entry
+// has to be a bare IPv4 address or host name: the port is fixed by the
+// protocol, and IPv6 is not supported yet.
+func normalizeDataHosts(hosts []string) ([]string, error) {
+	var ret []string
+	for _, host := range hosts {
+		host = strings.TrimSpace(host)
+		if host == "" || utils.SliceContains(ret, host) {
+			continue
+		}
+		if strings.ContainsAny(host, ":/ \t") {
+			return nil, fmt.Errorf("[%s] must be an IPv4 address or a host name, without a port or scheme", host)
+		}
+		// Only digits and dots is meant as an address, and one that does not
+		// parse would be looked up as a name and never found.
+		if strings.Trim(host, "0123456789.") == "" && net.ParseIP(host).To4() == nil {
+			return nil, fmt.Errorf("[%s] is not a valid IPv4 address", host)
+		}
+		ret = append(ret, host)
+	}
+	return ret, nil
 }
 
 func (service *DsmService) RemoveAllDsms() {

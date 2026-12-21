@@ -130,6 +130,8 @@ func listNamespacesFromSysfs(subsysNqn string) ([]Namespace, error) {
 	return res, nil
 }
 
+// hasNVMeSession reports whether the subsystem is connected at the given
+// address. An empty ip matches a connection at any address.
 func hasNVMeSession(ip string, port int, transport string, nqn string) bool {
 	dirs, err := os.ReadDir(NVME_FABRICS_PATH)
 	if err != nil {
@@ -158,11 +160,29 @@ func hasNVMeSession(ip string, port int, transport string, nqn string) bool {
 		if err != nil {
 			continue
 		}
-		if strings.Contains(addrStr, fmt.Sprintf("traddr=%s", ip)) &&
-			strings.Contains(addrStr, fmt.Sprintf("trsvcid=%d", port)) {
+		if ip == "" {
+			return true
+		}
+		if nvmeAddrMatches(addrStr, ip, port) {
 			log.Infof("NVMe session[%s -> %s:%d] already exists.", nqn, ip, port)
 			return true
 		}
 	}
 	return false
+}
+
+// nvmeAddrMatches checks a controller's sysfs address, e.g.
+// "traddr=192.0.2.10,trsvcid=4420,src_addr=198.51.100.20", field by field.
+// A substring test is not enough: traddr=10.0.0.1 is a prefix of traddr=10.0.0.10.
+func nvmeAddrMatches(addrStr string, ip string, port int) bool {
+	hasAddr, hasPort := false, false
+	for _, field := range strings.Split(addrStr, ",") {
+		switch strings.TrimSpace(field) {
+		case fmt.Sprintf("traddr=%s", ip):
+			hasAddr = true
+		case fmt.Sprintf("trsvcid=%d", port):
+			hasPort = true
+		}
+	}
+	return hasAddr && hasPort
 }

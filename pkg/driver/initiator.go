@@ -162,16 +162,20 @@ func (t *tools) iscsiadm_logout(iqn string) error {
 	return nil
 }
 
-// iscsiadm_delete_node removes the node record for a target. The record is
-// separate from the session: logging out ends the session but leaves the record
+// iscsiadm_delete_node removes every node record of a target. The records are
+// separate from the session: logging out ends the session but leaves them
 // behind, and iscsid then retries the login every 60 seconds against a target
 // DSM has already deleted. Reported in #138, where a node kept doing that
 // across reboots until the record was removed by hand.
-func (t *tools) iscsiadm_delete_node(iqn string, portal string) error {
+//
+// No portal is given, so the records of all portals go. Discovery makes one
+// for every portal the DSM reports for the target, not only the one that gets
+// logged in to, and the target belongs to this one volume: none of them has a
+// use once it is detached.
+func (t *tools) iscsiadm_delete_node(iqn string) error {
 	cmd := t.iscsiadm(
 		"-m", "node",
 		"--targetname", iqn,
-		"--portal", portal,
 		"-o", "delete")
 	if _, err := cmd.CombinedOutput(); err != nil {
 		return err
@@ -256,16 +260,15 @@ func (d *initiatorDriver) login(targetIqn string, portal string) error {
 	return nil
 }
 
-func (d *initiatorDriver) logout(targetIqn string, ip string) error {
-	portal := fmt.Sprintf("%s:%d", ip, ISCSIPort)
-
+// logout ends every session of the target, whichever portals they are on, and
+// removes its node records.
+func (d *initiatorDriver) logout(targetIqn string) error {
 	if d.tools.hasSession(targetIqn, "") {
 		if err := d.tools.iscsiadm_logout(targetIqn); err != nil {
-			log.Errorf("Failed in logout of the target.\nTarget [%s], Portal [%s], Err[%v]",
-				targetIqn, portal, err)
+			log.Errorf("Failed in logout of the target.\nTarget [%s], Err[%v]", targetIqn, err)
 			return err
 		}
-		log.Infof("Logout target portal [%s], iqn [%s].", portal, targetIqn)
+		log.Infof("Logout target iqn [%s].", targetIqn)
 	} else {
 		log.Infof("Session[%s] doesn't exist.", targetIqn)
 	}
@@ -274,11 +277,11 @@ func (d *initiatorDriver) logout(targetIqn string, ip string) error {
 	// retrying forever is exactly the one where the session is already gone but
 	// the record is not, so returning early on "no session" would skip the
 	// cleanup precisely when it is needed.
-	if err := d.tools.iscsiadm_delete_node(targetIqn, portal); err != nil {
+	if err := d.tools.iscsiadm_delete_node(targetIqn); err != nil {
 		// Not fatal. The volume is detached either way; what is left behind is
 		// a record that makes noise rather than one that breaks anything.
-		log.Warnf("Failed to remove the iSCSI node record for target [%s] portal [%s], "+
-			"iscsid may keep retrying the login: %v", targetIqn, portal, err)
+		log.Warnf("Failed to remove the iSCSI node records for target [%s], "+
+			"iscsid may keep retrying the login: %v", targetIqn, err)
 	}
 
 	return nil
