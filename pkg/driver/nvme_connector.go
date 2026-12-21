@@ -11,15 +11,15 @@ import (
 	"regexp"
 	"strings"
 
-	utilexec "k8s.io/utils/exec"
 	log "github.com/sirupsen/logrus"
+	utilexec "k8s.io/utils/exec"
 )
 
 // Namespace represents a single NVMe namespace device visible to the node.
 type Namespace struct {
-	DevPath    string // e.g. /dev/nvme1n1
-	Subsystem  string // e.g. nqn.2014-08.org.nvmexpress:uuid:...
-	Uuid       string
+	DevPath   string // e.g. /dev/nvme1n1
+	Subsystem string // e.g. nqn.2014-08.org.nvmexpress:uuid:...
+	Uuid      string
 }
 
 var (
@@ -30,7 +30,7 @@ var (
 const (
 	NVME_SUBSYSTEM_PATH = "/sys/class/nvme-subsystem"
 	NVME_FABRICS_PATH   = "/sys/class/nvme-fabrics/ctl"
-	NVMePort = 4420
+	NVMePort            = 4420
 )
 
 func (t *tools) nvme(cmdArgs ...string) utilexec.Cmd {
@@ -170,6 +170,7 @@ func hasNVMeSession(ip string, port int, transport string, nqn string) bool {
 	}
 	return false
 }
+
 // nvmeAddrMatches checks a controller's sysfs address, e.g.
 // "traddr=192.0.2.10,trsvcid=4420,src_addr=198.51.100.20", field by field.
 // A substring test is not enough: traddr=10.0.0.1 is a prefix of traddr=10.0.0.10.
